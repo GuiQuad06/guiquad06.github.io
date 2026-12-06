@@ -7,6 +7,12 @@ title: Yocto Project
 
 - [General Notes](#general-notes)
 - [Tutorial](#tutorial)
+- [Basic bitbake commands](#basic-bitbake-commands)
+- [Image Installation Features](#image-installation-features)
+- [Package Management](#package-management)
+- [External Source Recipe (CMake example)](#external-source-recipe)
+- [SDK Building](#sdk-building)
+- [Tests](#tests)
 - [Miscellaneous Notes](#miscellaneous-notes)
 
 ---
@@ -165,6 +171,107 @@ Embedded Linux application with Yocto Project and Qt for a user application:
 - `bitbake tisdk-base-image`
 - Flash and test.
 
+## Basic bitbake commands
+
+Some usefull build commands exposed by bitbake commandline:
+
+- Build a full image
+```
+bitbake core-image-minimal
+```
+- Build a toto app recipe (e.g in meta-toto)
+```
+bitbake toto
+```
+- Build a toto recipe only for one step (-c option)
+```
+bitbake -c cleanstate toto  # clean artefacts + cache
+bitbake -c cleanall toto    # clean artefacts + cache + downloaded sources
+```
+- -D option to add debug info
+- -s option to list buildable recipes
+- -g option to create graphviz graphs
+- Kernel configure
+```
+bitbake -c kernel_configme virtual/kernel  # Touch the .config file
+bitbake -c menuconfig virtual/kernel       # Open the TUI kernel config
+```
+- Kernel building and deploy
+```
+bitbake -c compile virtual/kernel
+bitbake -c deploy virtual/kernel  # Image available in tmp/deploy/images
+```
+- Build SDK
+```
+bitbake meta-toolchain
+```
+- Run the testimage on core-image-base
+```
+bitbake -c testimage core-image-base
+```
+
+## Image Installation Features
+
+- To add a recipe (e.g from a meta-toto/ layer) in the image rootfs, need to add this in the .bb file: `IMAGE_INSTALL_append = " toto"`
+- We can also pimp the image rootfs with some features, either in local.conf (`EXTRA_IMAGE_FEATURES += "<...>"`) or in toto-image.bb (`IMAGE_FEATURES += "<...>"`)
+- List of some usefull image features [here](https://docs.yoctoproject.org/4.1.2/ref-manual/features.html#image-features)
+- Fragments can be added (configuration for build e.g `sstate-mirror-cdn`), to see the list hit `bitbake-config-build list-fragments`
+
+## Package Management
+
+- Most used packages are RPM (dnf install / dnf update), and for a more optimized packages, use IPK instead (opkg command).
+- Artefacts sits at tmp/deploy/rpm.
+- Steps before use the package toto:
+    - Build toto (appears in deploy folder)
+    - Run `bitbake package-index` to build metadata
+    - In local.conf : `EXTRA_IMAGE_FEATURES += "package-management ssh-server-dropbear"`
+    - Point the target at your HTTP server: DNF needs a .repo file in /etc/yum.repos.d/ pointing to your host's IP and port (e.g., [http://192.168.1.50:8000/](http://192.168.1.50:8000/)...)
+    - From tmp/deploy/rpm (or a published copy), start a server such as python3 -m http.server 8000
+    - Verification: Open http://<host-ip>:8000/ from another machine or curl -I http://<host-ip>:8000/ from the target and get HTTP 200
+    - `dnf install toto` from the target
+
+## External Source Recipe (CMake example)
+
+- The first way to integrate a recipe is to integrate the sources locally (see in example tutorial), somewhere in files/ subdirectory, but the most portable and professional way to add sources to a recipe is to add external sources from either a git repository or a tarball.
+- External projects based on Make, Autotools or CMake can be linked to the recipe.
+- CMake example:
+    - Specify SRC_URI in the .bb file (URL to the tarball or Git repo of the CMake project),
+    - `inherit cmake` to be added to use cmake the parent class,
+    - Add SRC_URI[md5sum] also.
+
+
+## SDK Building
+
+- Purpose is to build the toolchain that could be used to develop applications outside Yocto environment, e.g on other host machine
+- Bitbake commands:
+```
+bitbake meta-toolcahin  # basic one, build the SDK, available in tmp/deploy/sdk
+bitbake -c populate_sdk <distro-recipe-name>  # More advanced command to append the lib described in the recipe
+```
+- SDK can be installed with a shell script at this loation : /opt/poky/<yocto-version>
+- To use and develop with it, source the env script and then compile app with $CC var :
+```
+$CC toto.c -o toto
+```
+
+## Tests
+
+1. Unit Test (ptest)
+    - Create a .bb recipe in the meta-layer to hold a test script (bash, python) to inject test vector value to the unit we want to test. Specify inheritance to ptest class in the .bb file.
+    - To add in the local.conf
+    ```
+    IMAGE_INSTALL_append = " app_to_test"
+    DISTRO_FEATURES_append = " ptest ptest-pkgs"
+    EXTRA_IMAGE_FEATURES += "ptest-pkgs"
+    ```
+    - To run the test (e.g via SSH)
+    ```
+    ssh root@<IPAddressTarget> ptest-runner app_to_test
+    ```
+2. Test image (testimage)
+    - inherits to testimage in the .bb file
+    - Some python tests available under meta/lib/oeqa
+
 ## Miscellaneous Notes
 
 - Kernel overlay (module, driver) goes in `recipes-kernel`.
@@ -173,12 +280,23 @@ Embedded Linux application with Yocto Project and Qt for a user application:
 - QEMU BSP goes in `meta-yocto-bsp`.
 - Raspberry Pi BSP goes in `meta-raspberrypi`.
 
+### Best practice for custom layers
+
+- recipes-core/ for config files overlays, scripts etc...
+- recipes-bsp/ for peripheral activation e.g
+- recipes-kernel/ for adding autoloaded module in the kernel
+- recipes-core/images to specialize an image which inherits from e.g core-image-base or core-image-minimal
+
+### Overlay loading
+
 Load an overlay in `local.conf`:
 
 ```bash
 RPI_EXTRA_CONFIG:append = "\nenable_uart=1\ndtoverlay=disable-bt\ndtoverlay=dht11,gpiopin=4\n"
 RPI_KERNEL_DEVICETREE_OVERLAYS:append = " overlays/dht11.dtbo"
 ```
+
+### Project tree
 
 Typical layer tree:
 
